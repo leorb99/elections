@@ -1,0 +1,16 @@
+# Bronze for TSE data: Auto Loader streaming tables over the raw Volume.
+resources:
+  pipelines:
+    tse_bronze:
+      name: tse_bronze
+      catalog: ${var.catalog}
+      schema: ${resources.schemas.bronze.name}
+      serverless: true
+      channel: CURRENT
+      configuration:
+        raw_root: /Volumes/${var.catalog}/${resources.schemas.bronze.name}/${resources.volumes.raw.name}
+      libraries:
+        - file:
+            path: ../src/elections/pipelines/bronze/tse.py
+        - file:
+            path: ../src/elections/pipelines/bronze/tse_checks.sql
