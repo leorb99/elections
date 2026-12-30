@@ -6,6 +6,13 @@ bundle:
 include:
   - resources/*.yml
 
+# The Python package is built as a wheel on every deploy and installed into job environments.
+artifacts:
+  elections:
+    type: whl
+    build: uv build --wheel
+    path: .
+
 variables:
   catalog:
     description: Unity Catalog catalog, one per environment (shared with other projects).
