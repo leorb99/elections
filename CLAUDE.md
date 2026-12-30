@@ -15,6 +15,8 @@ amendments, processed on Databricks and published on a public Next.js site.
   Talk to the user in Portuguese.
 - Python through uv only: `uv run pytest`, `uv run ruff check`, `uv run ruff format`.
   Pipeline code also has to run on Databricks serverless (Python 3.12).
+- SQL in lower case (keywords and functions) with leading commas in multi-line lists,
+  CTEs included (`, next_cte as (`).
 - Data files stay out of git (history was rewritten once to purge them). Data lives in the
   `raw` Volume and Delta tables.
 - Git Flow: branch `feature/<topic>` off `develop` and open a PR into `develop`; push to
