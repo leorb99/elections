@@ -40,8 +40,8 @@ OK       ibge_api           HTTP 405   (HEAD not allowed: server answered)
 
 Databricks Free Edition serverless (2026-12-30, `network_check` job): identical, every host reachable.
 
-Caveat: the Transparência 403 is the same locally and on Databricks, so it is read as "no API
-key", not as an egress block. Confirm with a real keyed request once the key exists.
+The unauthenticated Transparência 403 means "no API key", not an egress block: with the key read
+from the `elections` secret scope, the same job gets HTTP 200 (`transparencia_api_key` check).
 
 ## Decision
 
