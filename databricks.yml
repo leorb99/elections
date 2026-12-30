@@ -1,0 +1,28 @@
+# Databricks Asset Bundle: everything deployed to the workspace is declared here and in resources/.
+# Auth comes from the CLI profile (local) or DATABRICKS_HOST/DATABRICKS_TOKEN (CI).
+bundle:
+  name: elections
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Unity Catalog catalog, one per environment (shared with other projects).
+    default: dev
+
+targets:
+  dev:
+    # development mode prefixes resource names (jobs, schemas...) with the current user,
+    # so experiments never collide with prod.
+    mode: development
+    default: true
+    variables:
+      catalog: dev
+
+  prod:
+    mode: production
+    variables:
+      catalog: prod
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}

@@ -1,0 +1,38 @@
+# Local planning notes (Portuguese, not part of the portfolio)
+planning.md
+
+# Data never goes into git: it lives in Databricks Volumes
+*.csv
+*.zip
+*.parquet
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Databricks
+.databricks/
+
+# Node / Next.js (site/)
+node_modules/
+.next/
+out/
+.vercel/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Secrets
+.env
+.env.*
+!.env.example
+.claude/settings.local.json

@@ -1,0 +1,24 @@
+# Medallion layout: one schema per layer, plus a Volume where raw downloads land.
+# Schemas carry the project prefix because the dev/prod catalogs are shared with other projects.
+resources:
+  schemas:
+    bronze:
+      catalog_name: ${var.catalog}
+      name: elections_bronze
+      comment: Raw source data, loaded as-is with lineage columns.
+    silver:
+      catalog_name: ${var.catalog}
+      name: elections_silver
+      comment: Typed and cleaned data, one table per source entity.
+    gold:
+      catalog_name: ${var.catalog}
+      name: elections_gold
+      comment: Dimensional model and marts consumed by the site.
+
+  volumes:
+    raw:
+      catalog_name: ${var.catalog}
+      schema_name: ${resources.schemas.bronze.name}
+      name: raw
+      volume_type: MANAGED
+      comment: Landing zone for downloaded files (TSE zips, API JSON dumps).
