@@ -1,0 +1,39 @@
+# Downloads TSE zips into the raw Volume, one dataset per for_each iteration.
+# Unchanged content (same SHA-256 as the latest version) is skipped, so reruns are cheap.
+resources:
+  jobs:
+    tse_extract:
+      name: tse_extract
+      parameters:
+        - name: year
+          default: "2022"
+        - name: datasets
+          default: >-
+            ["consulta_cand", "consulta_cand_complementar", "bem_candidato", "consulta_vagas",
+            "detalhe_votacao_munzona", "votacao_partido_munzona", "votacao_candidato_munzona",
+            "prestacao_de_contas_eleitorais_candidatos"]
+      tasks:
+        - task_key: extract
+          for_each_task:
+            inputs: "{{job.parameters.datasets}}"
+            concurrency: 3
+            task:
+              task_key: extract_dataset
+              environment_key: default
+              max_retries: 1
+              python_wheel_task:
+                package_name: elections
+                entry_point: tse_extract
+                parameters:
+                  - --dataset
+                  - "{{input}}"
+                  - --year
+                  - "{{job.parameters.year}}"
+                  - --raw-root
+                  - /Volumes/${var.catalog}/${resources.schemas.bronze.name}/${resources.volumes.raw.name}
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "3"
+            dependencies:
+              - ../dist/*.whl

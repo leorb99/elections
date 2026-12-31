@@ -1,9 +1,11 @@
 name: ci
 
+# Git Flow: feature/* -> PR into develop (deploys dev); release/* or hotfix/* -> PR into main
+# (deploys prod). Pull requests only run checks.
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, develop]
 
 jobs:
   python:
@@ -25,11 +27,18 @@ jobs:
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # bundle deploy builds the wheel with uv
+        if: env.DATABRICKS_HOST != ''
       - uses: databricks/setup-cli@main
         if: env.DATABRICKS_HOST != ''
-      - name: Validate bundle (dev)
+      - name: Validate bundle
         if: env.DATABRICKS_HOST != ''
-        run: databricks bundle validate -t dev
+        run: |
+          databricks bundle validate -t dev
+          databricks bundle validate -t prod
+      - name: Deploy bundle (dev)
+        if: env.DATABRICKS_HOST != '' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        run: databricks bundle deploy -t dev
       - name: Deploy bundle (prod)
         if: env.DATABRICKS_HOST != '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: databricks bundle deploy -t prod
