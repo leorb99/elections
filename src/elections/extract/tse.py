@@ -7,9 +7,11 @@ Each dataset/year lands as versions:
         <every file of the zip, flattened>   <- latest version only
         _manifest.json          <- written last: a version without it is incomplete
 
-The CDN regenerates every zip daily, so Last-Modified and ETag change even when the content
-does not. Change detection therefore uses the SHA-256 of the downloaded zip: same hash as the
-latest complete version means nothing new.
+Change detection: the CDN regenerates every zip daily, so Last-Modified, ETag and even the
+zip's SHA-256 change when the data does not (each CSV row starts with DT_GERACAO/HH_GERACAO,
+the generation date and time). A new version is stored only when the *fingerprint* changes: a
+SHA-256 of every file in the zip with those leading generation columns left out of each CSV,
+and with CSV rows taken in any order (the regeneration also shuffles them).
 
 Retention: the newest `keep_versions` complete versions stay. Only the latest one is extracted
 (Bronze reads it); older ones keep just the zip and the manifest, and can be extracted again
@@ -40,6 +42,10 @@ CHUNK_BYTES = 1024 * 1024
 DOWNLOAD_ATTEMPTS = 3
 TIMEOUT_SECONDS = 60
 KEEP_VERSIONS = 3
+# Leading CSV columns that change on every regeneration of the zip; bump FINGERPRINT_VERSION
+# whenever the fingerprint rules change, so old manifests are not compared against new rules.
+VOLATILE_COLUMNS = ("DT_GERACAO", "HH_GERACAO")
+FINGERPRINT_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -104,6 +110,63 @@ def download(
                 raise
             sleep(2**attempt)
     raise AssertionError("unreachable")
+
+
+def _hash_csv(src, digest) -> None:
+    """Feed a TSE CSV into digest: its header plus the *multiset* of its rows.
+
+    Two quirks of the daily regeneration are neutralised:
+    - the leading VOLATILE_COLUMNS of every row are left out. Only leading ones: the first
+      fields are dates and times, so splitting on the first separators is safe even though
+      quoted text may contain ';';
+    - rows come out in a different order, so each row is hashed on its own and the row hashes
+      are added up modulo 2**256. The sum ignores order but not duplicates, and takes constant
+      memory however big the file is.
+    """
+    header = src.readline()
+    digest.update(header.rstrip(b"\r\n") + b"\n")
+    fields = [f.strip(b'"\r\n ').decode("latin-1") for f in header.split(b";")]
+    skip = 0
+    while skip < len(fields) and fields[skip] in VOLATILE_COLUMNS:
+        skip += 1
+    total, rows = 0, 0
+    for line in src:
+        row = line.rstrip(b"\r\n")
+        if skip:
+            parts = row.split(b";", skip)
+            row = parts[skip] if len(parts) > skip else row
+        total += int.from_bytes(hashlib.sha256(row).digest())
+        rows += 1
+    digest.update((total % 2**256).to_bytes(32) + rows.to_bytes(8))
+
+
+def fingerprint(zip_path: Path) -> str:
+    """SHA-256 of the data in a TSE zip, stable across the CDN's daily regeneration."""
+    digest = hashlib.sha256(f"tse-fingerprint-v{FINGERPRINT_VERSION}\n".encode())
+    with zipfile.ZipFile(zip_path) as archive:
+        members = [m for m in archive.infolist() if not m.is_dir()]
+        for member in sorted(members, key=lambda m: PurePosixPath(m.filename).name):
+            name = PurePosixPath(member.filename).name
+            digest.update(name.encode() + b"\0")
+            with archive.open(member) as src:
+                if name.lower().endswith(".csv"):
+                    _hash_csv(src, digest)
+                else:
+                    while chunk := src.read(CHUNK_BYTES):
+                        digest.update(chunk)
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def same_data(previous: dict, sha256: str, data_fingerprint: str) -> bool:
+    """Whether a download holds the same data as the version described by `previous`."""
+    if previous["sha256"] == sha256:
+        return True
+    if previous.get("fingerprint_version") == FINGERPRINT_VERSION:
+        return previous["fingerprint"] == data_fingerprint
+    # Manifest from before fingerprints (or older rules): recompute from the stored zip.
+    stored_zip = Path(previous["version_dir"]) / previous.get("zip", "")
+    return stored_zip.is_file() and fingerprint(stored_zip) == data_fingerprint
 
 
 def complete_versions(year_dir: Path) -> list[Path]:
@@ -193,9 +256,10 @@ def ingest(
     with tempfile.TemporaryDirectory() as tmp:
         zip_path = Path(tmp) / zip_name(dataset, year)
         sha256, size = download(url, zip_path, opener)
+        data_fingerprint = fingerprint(zip_path)
 
         previous = latest_manifest(year_dir)
-        if previous and previous["sha256"] == sha256:
+        if previous and same_data(previous, sha256, data_fingerprint):
             status, version_dir = "unchanged", Path(previous["version_dir"])
         else:
             status = "new"
@@ -208,6 +272,8 @@ def ingest(
                 "year": year,
                 "url": url,
                 "sha256": sha256,
+                "fingerprint": data_fingerprint,
+                "fingerprint_version": FINGERPRINT_VERSION,
                 "size_bytes": size,
                 "downloaded_at": downloaded_at.isoformat(),
                 "version_dir": str(version_dir),

@@ -9,11 +9,13 @@ import pytest
 
 from elections.extract.tse import (
     DATASETS,
+    FINGERPRINT_VERSION,
     MANIFEST,
     IngestResult,
     TseDataset,
     download,
     extract_zip,
+    fingerprint,
     ingest,
     main,
     parse_years,
@@ -252,3 +254,83 @@ def test_main_ingests_every_year_and_fails_after_the_rest(tmp_path, monkeypatch,
 
     assert calls == [2018, 2022]
     assert '"year": 2022' in capsys.readouterr().out
+
+
+def _tse_csv(generated: str, *rows: str) -> bytes:
+    header = '"DT_GERACAO";"HH_GERACAO";"ANO_ELEICAO";"DS_BEM"\n'
+    day, hour = generated.split()
+    body = "".join(f'"{day}";"{hour}";2022;"{row}"\n' for row in rows)
+    return (header + body).encode("latin-1")
+
+
+def test_fingerprint_ignores_generation_columns(tmp_path):
+    a, b = tmp_path / "a.zip", tmp_path / "b.zip"
+    a.write_bytes(_zip_bytes({"x_2022_AC.csv": _tse_csv("30/12/2026 03:15:16", "casa; lote")}))
+    b.write_bytes(_zip_bytes({"x_2022_AC.csv": _tse_csv("31/12/2026 03:16:18", "casa; lote")}))
+
+    assert fingerprint(a) == fingerprint(b)
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"x_2022_AC.csv": _tse_csv("31/12/2026 03:16:18", "casa; lote 2")},  # data changed
+        {"x_2022_AC.csv": _tse_csv("31/12/2026 03:16:18", "casa; lote", "carro")},  # row added
+        {"x_2022_AP.csv": _tse_csv("30/12/2026 03:15:16", "casa; lote")},  # file renamed
+        {"x_2022_AC.csv": _tse_csv("30/12/2026 03:15:16", "casa; lote"), "leiame.pdf": b"%"},
+    ],
+)
+def test_fingerprint_changes_with_the_data(tmp_path, other):
+    a, b = tmp_path / "a.zip", tmp_path / "b.zip"
+    a.write_bytes(_zip_bytes({"x_2022_AC.csv": _tse_csv("30/12/2026 03:15:16", "casa; lote")}))
+    b.write_bytes(_zip_bytes(other))
+
+    assert fingerprint(a) != fingerprint(b)
+
+
+def test_csv_without_generation_columns_is_hashed_whole(tmp_path):
+    a, b = tmp_path / "a.zip", tmp_path / "b.zip"
+    a.write_bytes(_zip_bytes({"a.csv": b'"X";"Y"\n"1";"2"\n'}))
+    b.write_bytes(_zip_bytes({"a.csv": b'"X";"Y"\n"9";"2"\n'}))
+
+    assert fingerprint(a) != fingerprint(b)
+
+
+def test_daily_regeneration_is_unchanged(tmp_path):
+    day1 = _zip_bytes({"x_2022_AC.csv": _tse_csv("30/12/2026 03:15:16", "casa")})
+    day2 = _zip_bytes({"x_2022_AC.csv": _tse_csv("31/12/2026 03:16:18", "casa")})
+    first = ingest(DATASET, 2022, tmp_path, opener=_opener_for(day1), now=_clock(T1))
+
+    second = ingest(DATASET, 2022, tmp_path, opener=_opener_for(day2), now=_clock(T2))
+
+    assert second.status == "unchanged"
+    assert second.version_dir == first.version_dir
+    manifest = json.loads((Path(first.version_dir) / MANIFEST).read_text())
+    assert manifest["fingerprint_version"] == FINGERPRINT_VERSION
+    assert manifest["fingerprint"] == fingerprint(Path(first.version_dir) / ZIP)
+
+
+def test_manifest_without_fingerprint_is_compared_through_its_zip(tmp_path):
+    day1 = _zip_bytes({"x_2022_AC.csv": _tse_csv("30/12/2026 03:15:16", "casa")})
+    day2 = _zip_bytes({"x_2022_AC.csv": _tse_csv("31/12/2026 03:16:18", "casa")})
+    first = ingest(DATASET, 2022, tmp_path, opener=_opener_for(day1), now=_clock(T1))
+    manifest_path = Path(first.version_dir) / MANIFEST
+    legacy = json.loads(manifest_path.read_text())
+    del legacy["fingerprint"], legacy["fingerprint_version"]  # as written before fingerprints
+    manifest_path.write_text(json.dumps(legacy))
+
+    second = ingest(DATASET, 2022, tmp_path, opener=_opener_for(day2), now=_clock(T2))
+
+    assert second.status == "unchanged"
+
+
+def test_fingerprint_ignores_row_order_but_not_duplicates(tmp_path):
+    a, b, c = tmp_path / "a.zip", tmp_path / "b.zip", tmp_path / "c.zip"
+    a.write_bytes(_zip_bytes({"x_2022_AC.csv": _tse_csv("30/12/2026 03:15:16", "casa", "carro")}))
+    b.write_bytes(_zip_bytes({"x_2022_AC.csv": _tse_csv("31/12/2026 03:16:18", "carro", "casa")}))
+    c.write_bytes(
+        _zip_bytes({"x_2022_AC.csv": _tse_csv("31/12/2026 03:16:18", "carro", "casa", "casa")})
+    )
+
+    assert fingerprint(a) == fingerprint(b)
+    assert fingerprint(a) != fingerprint(c)

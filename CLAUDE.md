@@ -40,11 +40,16 @@ amendments, processed on Databricks and published on a public Next.js site.
 ## TSE data gotchas
 
 - CSVs are latin1, `;`-separated, decimal comma.
-- Nulls are encoded as `#NULO#`, `#NE#`, `-1`, `-3`; clean them once, in Silver.
+- Nulls are encoded as `#NULO#`, `#NULO`, `#NE#`, `#NE`, `-1`, `-3` (and `NÃO DIVULGÁVEL` for
+  withheld fields); clean them once, in Silver.
 - Zips repeat rows: per-UF CSVs, `_BR` (national scope) and `_BRASIL` (everything). Read per-UF
   + `_BR` **or** `_BRASIL`, never both, or totals double.
-- The CDN regenerates zips daily, so `Last-Modified`/`ETag` are meaningless; change detection is
-  the content hash. Raw layout and versioning: `docs/adr/0002`.
+- The CDN regenerates zips daily with a new `DT_GERACAO`/`HH_GERACAO` in every row and the rows
+  reshuffled, so `Last-Modified`, `ETag` and the zip hash all change without new data. Change
+  detection is the data fingerprint; raw layout, versioning and retention: `docs/adr/0002`.
+- Layouts differ between election years (2018 has `QT_VOTOS_NOMINAIS_CONVR_LEG`;
+  `CD_SITUACAO_DIPLOMA` became `CD_SITUACAO_DCONST_DIPLOMA`). Bronze adds new columns as they
+  appear; reconcile renamed ones in the dbt staging models.
 - Join candidate data on `SQ_CANDIDATO`, never on name. `SQ_CANDIDATO` changes every election,
   so cross-year and cross-source identity goes through `dim_politico`.
 

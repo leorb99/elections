@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2  # bundle deploy builds the wheel with uv
         if: env.DATABRICKS_HOST != ''
-      - uses: databricks/setup-cli@main
+      - uses: databricks/setup-cli@v1.34.0  # keep in step with the local CLI: bundle state is versioned
         if: env.DATABRICKS_HOST != ''
       - name: Validate bundle
         if: env.DATABRICKS_HOST != ''
