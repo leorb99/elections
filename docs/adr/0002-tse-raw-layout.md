@@ -14,7 +14,10 @@ Findings while building the extractor:
    dirty (one 2018 URL is prefixed with the literal text `URL: `).
 2. **CDN paths are regular:** `https://cdn.tse.jus.br/estatistica/sead/odsele/{folder}/{name}_{year}.zip`.
 3. **The CDN regenerates every zip daily.** `Last-Modified` and `ETag` change every night even
-   when the content does not, so they cannot detect changes.
+   when the content does not, so they cannot detect changes. Neither can the zip's own hash
+   (found 2026-12-31): every CSV row starts with `DT_GERACAO`/`HH_GERACAO`, the generation
+   date and time, and each regeneration writes the rows in a different order. Two zips a day
+   apart with identical data had different SHA-256s in 6 of 8 datasets.
 4. **Zips carry the same rows more than once:** one CSV per UF, a `_BR` file (national scope,
    e.g. president) and a `_BRASIL` file that consolidates everything. Reading all of them
    double-counts. Verified on `consulta_vagas` 2022: `_BRASIL` has 193 rows / 1,711 seats,
@@ -24,8 +27,14 @@ Findings while building the extractor:
 
 - **URLs come from a per-dataset CDN template** (`DATASETS` in `src/elections/extract/tse.py`).
   CKAN stays useful for discovering datasets by hand, not as a runtime dependency.
-- **Change detection uses the SHA-256 of the downloaded zip.** Same hash as the latest complete
-  version: nothing is written.
+- **Change detection uses a data fingerprint (amended 2026-12-31):** a SHA-256 over every file
+  of the zip in which each CSV contributes its header plus the multiset of its rows, minus the
+  leading `DT_GERACAO`/`HH_GERACAO` fields. Row hashes are added modulo 2^256, which ignores
+  order but not duplicates and needs constant memory. Same fingerprint (or same zip SHA-256)
+  as the latest complete version: nothing is written. Manifests record `fingerprint` and
+  `fingerprint_version`; a manifest with an older version is compared by fingerprinting its
+  stored zip, so a rule change does not create a fake version. Cost: every byte of the zip is
+  read once more, ~4 minutes for 2018 + 2022 on serverless.
 - **Raw layout is versioned; the zip of each version is immutable:**
 
   ```
@@ -50,8 +59,8 @@ Findings while building the extractor:
 
 ## Consequences
 
-- Every run downloads the zips again (~1.1 GB for 2022) just to hash them. Acceptable for a
-  manually triggered or monthly job; revisit if the job is ever scheduled daily.
+- Every run downloads the zips again (~1.1 GB per election year) just to fingerprint them.
+  Acceptable for a manually triggered or monthly job; revisit if the job is ever scheduled daily.
 - Bronze must read **either** the per-UF + `_BR` files **or** `_BRASIL`, never both, and should
   check that both choices give the same row count.
 - Silver reads only the latest version of each dataset/year; older versions stay for audit.
