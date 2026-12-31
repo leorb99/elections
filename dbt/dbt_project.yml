@@ -8,6 +8,9 @@ macro-paths: ["macros"]
 test-paths: ["tests"]
 clean-targets: ["target", "dbt_packages"]
 
+flags:
+  send_anonymous_usage_stats: false
+
 # Schema names come from the bundle: resources/tse_transform.job.yml passes all three as --vars.
 # These defaults are the dev-mode names (`mode: development` prefixes schemas with the user),
 # for running dbt locally through scripts/dbt.
