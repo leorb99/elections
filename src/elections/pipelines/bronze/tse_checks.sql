@@ -1,6 +1,8 @@
 -- Row-count check: every Bronze table (per-UF + _BR files) must hold exactly the rows of the
 -- matching _BRASIL file, which TSE publishes as the consolidated copy (docs/adr/0002).
 -- A row with diff <> 0 means a missing UF file, a duplicated file or a parsing problem.
+-- Only extracted versions have a _BRASIL file, so the check covers the latest version of each
+-- dataset/year; archived versions (zip only) drop out of it.
 create or refresh materialized view tse_rowcount_check
 comment 'Bronze row counts vs. the _BRASIL consolidated file, per table/year/version.'
 as
@@ -34,11 +36,11 @@ with bronze as (
   group by all
 )
 select
-  b.tbl
-  , b._year
-  , b._version
+  tbl
+  , _year
+  , _version
   , b.bronze_rows
   , r.brasil_rows
-  , b.bronze_rows - r.brasil_rows as diff
-from bronze b
-left join brasil r using (tbl, _year, _version)
+  , coalesce(b.bronze_rows, 0) - r.brasil_rows as diff
+from brasil r
+left join bronze b using (tbl, _year, _version)

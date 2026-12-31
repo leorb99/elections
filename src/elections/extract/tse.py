@@ -1,14 +1,19 @@
 """Download TSE open-data zips into the raw Volume.
 
-Each dataset/year lands as immutable versions:
+Each dataset/year lands as versions:
 
     {raw_root}/tse/{dataset}/year={year}/version={timestamp}-{sha8}/
-        <every file of the zip, flattened>
+        {dataset}_{year}.zip    <- the downloaded zip, kept in every version
+        <every file of the zip, flattened>   <- latest version only
         _manifest.json          <- written last: a version without it is incomplete
 
 The CDN regenerates every zip daily, so Last-Modified and ETag change even when the content
 does not. Change detection therefore uses the SHA-256 of the downloaded zip: same hash as the
-latest complete version means nothing new, and no files are written.
+latest complete version means nothing new.
+
+Retention: the newest `keep_versions` complete versions stay. Only the latest one is extracted
+(Bronze reads it); older ones keep just the zip and the manifest, and can be extracted again
+with `extract_zip`. Incomplete versions (no manifest, left by a failed run) are removed.
 
 URLs come from the CDN path template rather than from CKAN package ids, which are not
 consistent across years (see docs/adr/0002).
@@ -34,6 +39,7 @@ MANIFEST = "_manifest.json"
 CHUNK_BYTES = 1024 * 1024
 DOWNLOAD_ATTEMPTS = 3
 TIMEOUT_SECONDS = 60
+KEEP_VERSIONS = 3
 
 
 @dataclass(frozen=True)
@@ -67,6 +73,8 @@ class IngestResult:
     status: str  # "new" or "unchanged"
     sha256: str
     version_dir: str
+    archived: list[str]  # versions reduced to zip + manifest by this run
+    removed: list[str]  # versions deleted by this run (beyond retention or incomplete)
 
 
 Opener = Callable[[str, float], object]
@@ -98,12 +106,21 @@ def download(
     raise AssertionError("unreachable")
 
 
+def complete_versions(year_dir: Path) -> list[Path]:
+    """Version folders that have a manifest, oldest first (names start with a UTC timestamp)."""
+    return sorted(m.parent for m in year_dir.glob(f"version=*/{MANIFEST}"))
+
+
 def latest_manifest(year_dir: Path) -> dict | None:
     """Manifest of the most recent complete version, or None when there is none."""
-    manifests = sorted(year_dir.glob(f"version=*/{MANIFEST}"))
-    if not manifests:
+    versions = complete_versions(year_dir)
+    if not versions:
         return None
-    return json.loads(manifests[-1].read_text())
+    return json.loads((versions[-1] / MANIFEST).read_text())
+
+
+def zip_name(dataset: TseDataset, year: int) -> str:
+    return f"{dataset.key}_{year}.zip"
 
 
 def extract_zip(zip_path: Path, out_dir: Path) -> list[str]:
@@ -121,40 +138,86 @@ def extract_zip(zip_path: Path, out_dir: Path) -> list[str]:
     return sorted(names)
 
 
+def apply_retention(
+    dataset: TseDataset, year: int, year_dir: Path, keep_versions: int
+) -> tuple[list[str], list[str]]:
+    """Enforce the retention rules on year_dir, returning (archived, removed) folder names.
+
+    A version without its zip (written before zips were kept) is never archived, since its
+    extracted files are then the only copy.
+    """
+    archived, removed = [], []
+    complete = set(complete_versions(year_dir))
+    for folder in sorted(year_dir.glob("version=*")):
+        if folder not in complete:
+            shutil.rmtree(folder)
+            removed.append(folder.name)
+
+    versions = complete_versions(year_dir)
+    for folder in versions[:-keep_versions]:
+        shutil.rmtree(folder)
+        removed.append(folder.name)
+
+    keep = {zip_name(dataset, year), MANIFEST}
+    for folder in versions[-keep_versions:-1]:
+        extracted = [f for f in folder.iterdir() if f.name not in keep]
+        if not extracted or not (folder / zip_name(dataset, year)).exists():
+            continue
+        for f in extracted:
+            f.unlink()
+        archived.append(folder.name)
+
+    if versions:
+        latest = versions[-1]
+        manifest = json.loads((latest / MANIFEST).read_text())
+        archive = latest / zip_name(dataset, year)
+        missing = [n for n in manifest["files"] if not (latest / n).exists()]
+        if missing and archive.exists():
+            extract_zip(archive, latest)
+    return archived, removed
+
+
 def ingest(
     dataset: TseDataset,
     year: int,
     raw_root: Path,
     opener: Opener = _default_opener,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    keep_versions: int = KEEP_VERSIONS,
 ) -> IngestResult:
+    if keep_versions < 1:
+        raise ValueError("keep_versions must be at least 1")
     year_dir = raw_root / "tse" / dataset.key / f"year={year}"
     url = dataset.url(year)
 
     with tempfile.TemporaryDirectory() as tmp:
-        zip_path = Path(tmp) / f"{dataset.key}_{year}.zip"
+        zip_path = Path(tmp) / zip_name(dataset, year)
         sha256, size = download(url, zip_path, opener)
 
         previous = latest_manifest(year_dir)
         if previous and previous["sha256"] == sha256:
-            return IngestResult(dataset.key, year, "unchanged", sha256, previous["version_dir"])
+            status, version_dir = "unchanged", Path(previous["version_dir"])
+        else:
+            status = "new"
+            downloaded_at = now()
+            version_dir = year_dir / f"version={downloaded_at:%Y%m%dT%H%M%SZ}-{sha256[:8]}"
+            files = extract_zip(zip_path, version_dir)
+            shutil.copyfile(zip_path, version_dir / zip_path.name)
+            manifest = {
+                "dataset": dataset.key,
+                "year": year,
+                "url": url,
+                "sha256": sha256,
+                "size_bytes": size,
+                "downloaded_at": downloaded_at.isoformat(),
+                "version_dir": str(version_dir),
+                "zip": zip_path.name,
+                "files": files,
+            }
+            (version_dir / MANIFEST).write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
 
-        downloaded_at = now()
-        version_dir = year_dir / f"version={downloaded_at:%Y%m%dT%H%M%SZ}-{sha256[:8]}"
-        files = extract_zip(zip_path, version_dir)
-
-    manifest = {
-        "dataset": dataset.key,
-        "year": year,
-        "url": url,
-        "sha256": sha256,
-        "size_bytes": size,
-        "downloaded_at": downloaded_at.isoformat(),
-        "version_dir": str(version_dir),
-        "files": files,
-    }
-    (version_dir / MANIFEST).write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
-    return IngestResult(dataset.key, year, "new", sha256, str(version_dir))
+    archived, removed = apply_retention(dataset, year, year_dir, keep_versions)
+    return IngestResult(dataset.key, year, status, sha256, str(version_dir), archived, removed)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -162,9 +225,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--dataset", required=True, choices=sorted(DATASETS))
     parser.add_argument("--year", required=True, type=int)
     parser.add_argument("--raw-root", required=True, type=Path)
+    parser.add_argument("--keep-versions", type=int, default=KEEP_VERSIONS)
     args = parser.parse_args(argv)
 
-    result = ingest(DATASETS[args.dataset], args.year, args.raw_root)
+    result = ingest(
+        DATASETS[args.dataset], args.year, args.raw_root, keep_versions=args.keep_versions
+    )
     print(json.dumps(asdict(result)))
     # No sys.exit on success: Databricks treats any SystemExit as a failed task.
 

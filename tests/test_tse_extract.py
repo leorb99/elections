@@ -6,7 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from elections.extract.tse import DATASETS, MANIFEST, TseDataset, download, ingest
+from elections.extract.tse import (
+    DATASETS,
+    MANIFEST,
+    TseDataset,
+    download,
+    extract_zip,
+    ingest,
+)
 
 
 def _zip_bytes(files: dict[str, bytes]) -> bytes:
@@ -32,6 +39,31 @@ def _clock(*stamps):
 DATASET = TseDataset("consulta_cand", "consulta_cand")
 T1 = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
 T2 = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
+YEAR_DIR = "tse/consulta_cand/year=2022"
+ZIP = "consulta_cand_2022.zip"
+
+
+def _ingest_versions(tmp_path, contents, keep_versions=3):
+    """Ingest one distinct payload per content, one day apart; returns the results."""
+    results = []
+    for day, content in enumerate(contents, start=1):
+        payload = _zip_bytes({"a.csv": content, "leiame.pdf": b"%PDF"})
+        stamp = datetime(2027, 1, day, tzinfo=UTC)
+        results.append(
+            ingest(
+                DATASET,
+                2022,
+                tmp_path,
+                opener=_opener_for(payload),
+                now=_clock(stamp),
+                keep_versions=keep_versions,
+            )
+        )
+    return results
+
+
+def _names(folder: Path) -> set[str]:
+    return {f.name for f in folder.iterdir()}
 
 
 def test_url_follows_cdn_template():
@@ -79,7 +111,7 @@ def test_new_content_creates_a_second_version(tmp_path):
     assert len(list((tmp_path / "tse/consulta_cand/year=2022").iterdir())) == 2
 
 
-def test_version_without_manifest_is_ignored(tmp_path):
+def test_version_without_manifest_is_ignored_and_removed(tmp_path):
     payload = _zip_bytes({"a.csv": b"x"})
     incomplete = tmp_path / "tse/consulta_cand/year=2022/version=20261229T000000Z-deadbeef"
     incomplete.mkdir(parents=True)
@@ -88,6 +120,8 @@ def test_version_without_manifest_is_ignored(tmp_path):
     result = ingest(DATASET, 2022, tmp_path, opener=_opener_for(payload), now=_clock(T1))
 
     assert result.status == "new"
+    assert result.removed == [incomplete.name]
+    assert not incomplete.exists()
 
 
 def test_zip_folders_are_flattened(tmp_path):
@@ -123,3 +157,66 @@ def test_download_gives_up_after_last_attempt(tmp_path):
 
     with pytest.raises(ConnectionError):
         download("https://x", tmp_path / "f", opener=broken, sleep=lambda s: None)
+
+
+def test_every_version_keeps_its_zip(tmp_path):
+    payload = _zip_bytes({"a.csv": b"x"})
+
+    result = ingest(DATASET, 2022, tmp_path, opener=_opener_for(payload), now=_clock(T1))
+
+    version_dir = Path(result.version_dir)
+    assert (version_dir / ZIP).read_bytes() == payload
+    assert json.loads((version_dir / MANIFEST).read_text())["zip"] == ZIP
+
+
+def test_only_the_latest_version_stays_extracted(tmp_path):
+    first, second = _ingest_versions(tmp_path, [b"x", b"y"])
+
+    assert second.archived == [Path(first.version_dir).name]
+    assert _names(Path(first.version_dir)) == {ZIP, MANIFEST}
+    assert _names(Path(second.version_dir)) == {ZIP, MANIFEST, "a.csv", "leiame.pdf"}
+
+
+def test_versions_beyond_retention_are_removed(tmp_path):
+    results = _ingest_versions(tmp_path, [b"1", b"2", b"3", b"4"])
+
+    kept = sorted(f.name for f in (tmp_path / YEAR_DIR).iterdir())
+    assert kept == [Path(r.version_dir).name for r in results[1:]]
+    assert results[-1].removed == [Path(results[0].version_dir).name]
+
+
+def test_archived_version_can_be_extracted_again(tmp_path):
+    first, _ = _ingest_versions(tmp_path, [b"x", b"y"])
+    folder = Path(first.version_dir)
+
+    extract_zip(folder / ZIP, folder)
+
+    assert (folder / "a.csv").read_bytes() == b"x"
+
+
+def test_unchanged_run_restores_missing_files_of_latest(tmp_path):
+    payload = _zip_bytes({"a.csv": b"x"})
+    first = ingest(DATASET, 2022, tmp_path, opener=_opener_for(payload), now=_clock(T1))
+    (Path(first.version_dir) / "a.csv").unlink()
+
+    second = ingest(DATASET, 2022, tmp_path, opener=_opener_for(payload), now=_clock(T2))
+
+    assert second.status == "unchanged"
+    assert (Path(first.version_dir) / "a.csv").read_bytes() == b"x"
+
+
+def test_version_without_zip_is_not_archived(tmp_path):
+    payload = _zip_bytes({"a.csv": b"x"})
+    first = ingest(DATASET, 2022, tmp_path, opener=_opener_for(payload), now=_clock(T1))
+    (Path(first.version_dir) / ZIP).unlink()  # as written before zips were kept
+
+    newer = _zip_bytes({"a.csv": b"y"})
+    second = ingest(DATASET, 2022, tmp_path, opener=_opener_for(newer), now=_clock(T2))
+
+    assert second.archived == []
+    assert "a.csv" in _names(Path(first.version_dir))
+
+
+def test_keep_versions_must_be_positive(tmp_path):
+    with pytest.raises(ValueError):
+        _ingest_versions(tmp_path, [b"x"], keep_versions=0)
