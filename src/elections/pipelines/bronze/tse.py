@@ -57,7 +57,17 @@ def define_table(table: str, folder: str, prefix: str) -> None:
             .option("header", "true")
             .option("sep", ";")
             .option("encoding", "ISO-8859-1")
+            # Every column stays a string: types are Silver's job, and no type can clash
+            # between election years.
             .option("cloudFiles.inferColumnTypes", "false")
+            # Layouts change between elections (e.g. federations only exist from 2022). A
+            # column seen for the first time is added to the table: the stream stops, saves
+            # the new schema and restarts (automatic in a pipeline). Rows of years without
+            # that column get null. This is the default without a schema; stated on purpose.
+            .option("cloudFiles.schemaEvolutionMode", "addNewColumns")
+            # The year=/version= folders would otherwise become `year`/`version` columns,
+            # duplicating _year/_version below.
+            .option("cloudFiles.partitionColumns", "")
             .load(csv_glob(folder, prefix))
             .withColumn("_source_file", source)
             .withColumn("_year", F.regexp_extract(source, r"year=(\d{4})", 1).cast("int"))
