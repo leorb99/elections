@@ -220,18 +220,38 @@ def ingest(
     return IngestResult(dataset.key, year, status, sha256, str(version_dir), archived, removed)
 
 
+def parse_years(value: str) -> list[int]:
+    """Parse "2018,2022" (spaces allowed) into sorted, unique years."""
+    try:
+        years = sorted({int(part) for part in value.split(",") if part.strip()})
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not a comma-separated list of years: {value!r}") from exc
+    if not years:
+        raise argparse.ArgumentTypeError("at least one year is required")
+    return years
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dataset", required=True, choices=sorted(DATASETS))
-    parser.add_argument("--year", required=True, type=int)
+    parser.add_argument("--years", required=True, type=parse_years, help="e.g. 2018,2022")
     parser.add_argument("--raw-root", required=True, type=Path)
     parser.add_argument("--keep-versions", type=int, default=KEEP_VERSIONS)
     args = parser.parse_args(argv)
 
-    result = ingest(
-        DATASETS[args.dataset], args.year, args.raw_root, keep_versions=args.keep_versions
-    )
-    print(json.dumps(asdict(result)))
+    # One year failing does not stop the others; the task fails at the end if any did.
+    failures = []
+    for year in args.years:
+        try:
+            result = ingest(
+                DATASETS[args.dataset], year, args.raw_root, keep_versions=args.keep_versions
+            )
+            print(json.dumps(asdict(result)))
+        except Exception as exc:
+            failures.append(year)
+            print(json.dumps({"dataset": args.dataset, "year": year, "error": repr(exc)}))
+    if failures:
+        raise RuntimeError(f"{args.dataset}: failed for years {failures}")
     # No sys.exit on success: Databricks treats any SystemExit as a failed task.
 
 

@@ -1,3 +1,4 @@
+import argparse
 import io
 import json
 import zipfile
@@ -9,10 +10,13 @@ import pytest
 from elections.extract.tse import (
     DATASETS,
     MANIFEST,
+    IngestResult,
     TseDataset,
     download,
     extract_zip,
     ingest,
+    main,
+    parse_years,
 )
 
 
@@ -220,3 +224,31 @@ def test_version_without_zip_is_not_archived(tmp_path):
 def test_keep_versions_must_be_positive(tmp_path):
     with pytest.raises(ValueError):
         _ingest_versions(tmp_path, [b"x"], keep_versions=0)
+
+
+def test_parse_years_sorts_and_dedupes():
+    assert parse_years(" 2022,2018 ,2022") == [2018, 2022]
+
+
+@pytest.mark.parametrize("value", ["", "2018,abc", " , "])
+def test_parse_years_rejects_bad_input(value):
+    with pytest.raises(argparse.ArgumentTypeError):
+        parse_years(value)
+
+
+def test_main_ingests_every_year_and_fails_after_the_rest(tmp_path, monkeypatch, capsys):
+    calls = []
+
+    def fake_ingest(dataset, year, raw_root, keep_versions):
+        calls.append(year)
+        if year == 2018:
+            raise ConnectionError("down")
+        return IngestResult(dataset.key, year, "new", "0" * 64, "v", [], [])
+
+    monkeypatch.setattr("elections.extract.tse.ingest", fake_ingest)
+
+    with pytest.raises(RuntimeError, match=r"\[2018\]"):
+        main(["--dataset", "consulta_cand", "--years", "2018,2022", "--raw-root", str(tmp_path)])
+
+    assert calls == [2018, 2022]
+    assert '"year": 2022' in capsys.readouterr().out

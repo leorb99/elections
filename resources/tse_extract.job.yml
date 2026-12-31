@@ -1,12 +1,13 @@
-# Downloads TSE zips into the raw Volume, one dataset per for_each iteration.
-# Unchanged content (same SHA-256 as the latest version) is skipped, so reruns are cheap.
+# Downloads TSE zips into the raw Volume, one dataset per for_each iteration; each iteration
+# goes through the years in sequence. Unchanged content (same SHA-256 as the latest version)
+# stores nothing, so reruns are cheap. One year: --params years=2026
 resources:
   jobs:
     tse_extract:
       name: tse_extract
       parameters:
-        - name: year
-          default: "2022"
+        - name: years
+          default: "2018,2022"
         - name: datasets
           default: >-
             ["consulta_cand", "consulta_cand_complementar", "bem_candidato", "consulta_vagas",
@@ -27,8 +28,8 @@ resources:
                 parameters:
                   - --dataset
                   - "{{input}}"
-                  - --year
-                  - "{{job.parameters.year}}"
+                  - --years
+                  - "{{job.parameters.years}}"
                   - --raw-root
                   - /Volumes/${var.catalog}/${resources.schemas.bronze.name}/${resources.volumes.raw.name}
       environments:
