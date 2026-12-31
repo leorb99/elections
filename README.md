@@ -22,6 +22,8 @@ IBGE API ───────────┘          └───────�
 ```
 
 - **Platform:** Databricks Free Edition (serverless), deployed with Databricks Asset Bundles.
+- **Layers:** Bronze is a Lakeflow pipeline (Auto Loader over the raw Volume); Silver and Gold
+  are dbt models built on the SQL warehouse.
 - **Scope:** federal deputies, elections 2018 and 2022 first, 2026 once data is complete;
   municipality level, polling-section level as an extension.
 - **Decisions:** see [`docs/adr/`](docs/adr/).
@@ -31,7 +33,9 @@ IBGE API ───────────┘          └───────�
 | Path | Contents |
 |---|---|
 | `databricks.yml`, `resources/` | Bundle definition: schemas, volumes, jobs, pipelines |
-| `src/elections/` | Python package: extractors, pipelines, export, ML |
+| `src/elections/` | Python package: extractors, Bronze pipeline, export, ML |
+| `dbt/` | dbt project: Silver (`models/staging`) and Gold models, tests |
+| `scripts/dbt` | Runs dbt locally with a short-lived token from the Databricks CLI |
 | `tests/` | Unit tests |
 | `site/` | Public website (Next.js), coming in phase 1.5 |
 | `docs/` | ADRs and data dictionary |
@@ -44,6 +48,8 @@ Requires [uv](https://docs.astral.sh/uv/) and the [Databricks CLI](https://docs.
 uv sync                                   # create .venv with dev tools
 uv run pytest                             # tests
 uv run ruff check && uv run ruff format   # lint + format
+uv run sqlfluff lint dbt                  # SQL style
+scripts/dbt build                         # dbt models + tests against the dev workspace
 
 databricks auth login --host <workspace-url> --profile elections
 databricks bundle validate -t dev -p elections

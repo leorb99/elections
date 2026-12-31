@@ -16,7 +16,10 @@ amendments, processed on Databricks and published on a public Next.js site.
 - Python through uv only: `uv run pytest`, `uv run ruff check`, `uv run ruff format`.
   Pipeline code also has to run on Databricks serverless (Python 3.12).
 - SQL in lower case (keywords and functions) with leading commas in multi-line lists,
-  CTEs included (`, next_cte as (`).
+  CTEs included (`, next_cte as (`). `uv run sqlfluff lint dbt` enforces it on dbt models.
+- Layers: Lakeflow pipeline for Bronze (Auto Loader), dbt for Silver (`models/staging`) and
+  Gold (ADR 0003). Run dbt locally with `scripts/dbt build` (OAuth token from the CLI, no PAT).
+  dbt packages are avoided: `dbt deps` would need the internet from serverless.
 - Data files stay out of git (history was rewritten once to purge them). Data lives in the
   `raw` Volume and Delta tables.
 - Git Flow: branch `feature/<topic>` off `develop` and open a PR into `develop`; push to

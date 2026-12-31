@@ -1,0 +1,17 @@
+version: 2
+
+models:
+  - name: stg_tse__consulta_vagas
+    description: Seats per office and electoral unit; one row per election, unit and office.
+    columns:
+      - name: ano_eleicao
+        data_tests: [not_null]
+      - name: cd_cargo
+        data_tests: [not_null]
+      - name: qt_vaga
+        data_tests:
+          - not_null
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [ano_eleicao, cd_eleicao, sg_ue, cd_cargo]

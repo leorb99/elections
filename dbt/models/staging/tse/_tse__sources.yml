@@ -1,0 +1,9 @@
+version: 2
+
+sources:
+  - name: tse
+    description: TSE open data as loaded by the tse_bronze pipeline (all columns strings).
+    schema: "{{ var('bronze_schema') }}"
+    tables:
+      - name: tse_consulta_vagas
+        description: Seats per office and electoral unit.

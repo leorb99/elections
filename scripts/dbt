@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Run dbt locally against the Databricks workspace, e.g. `scripts/dbt build`.
+# Authenticates with a short-lived OAuth token from the Databricks CLI, so no personal access
+# token is stored anywhere. Override the CLI profile with DATABRICKS_PROFILE.
+set -euo pipefail
+
+profile="${DATABRICKS_PROFILE:-leorb99}"
+cli_json() { databricks "$@" -p "$profile" -o json; }
+
+DBT_HOST="$(cli_json auth describe | python3 -c 'import json, sys; print(json.load(sys.stdin)["details"]["host"].removeprefix("https://"))')"
+DBT_ACCESS_TOKEN="$(cli_json auth token | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])')"
+export DBT_HOST DBT_ACCESS_TOKEN
+
+cd "$(dirname "$0")/../dbt"
+exec uv run --group dbt dbt "$@"
