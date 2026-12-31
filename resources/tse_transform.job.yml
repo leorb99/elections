@@ -1,0 +1,24 @@
+# Builds and tests the dbt models (Silver and Gold) on the SQL warehouse. dbt itself runs on
+# serverless job compute; the generated SQL runs on the warehouse set in dbt/profiles.yml.
+resources:
+  jobs:
+    tse_transform:
+      name: tse_transform
+      tasks:
+        - task_key: dbt_build
+          environment_key: dbt
+          dbt_task:
+            project_directory: ../dbt
+            profiles_directory: .
+            commands:
+              - >-
+                dbt build --target=${bundle.target} --vars "{
+                bronze_schema: ${resources.schemas.bronze.name},
+                silver_schema: ${resources.schemas.silver.name},
+                gold_schema: ${resources.schemas.gold.name}}"
+      environments:
+        - environment_key: dbt
+          spec:
+            environment_version: "3"
+            dependencies:
+              - dbt-databricks>=1.13,<2

@@ -1,0 +1,28 @@
+name: elections
+version: "0.1.0"
+config-version: 2
+profile: elections
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+clean-targets: ["target", "dbt_packages"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+# Schema names come from the bundle: resources/tse_transform.job.yml passes all three as --vars.
+# These defaults are the dev-mode names (`mode: development` prefixes schemas with the user),
+# for running dbt locally through scripts/dbt.
+vars:
+  bronze_schema: dev_leo_rb1999_elections_bronze
+  silver_schema: dev_leo_rb1999_elections_silver
+  gold_schema: dev_leo_rb1999_elections_gold
+
+models:
+  elections:
+    # Every TSE version is a full snapshot and the volumes are small, so models are rebuilt
+    # in full on each run: no incremental logic to get wrong.
+    +materialized: table
+    staging:
+      +schema: silver

@@ -14,6 +14,11 @@ tse_extract = "elections.extract.tse:main"
 dev = [
     "pytest>=8",
     "ruff>=0.8",
+    "sqlfluff>=4.6",
+]
+# dbt runs locally through scripts/dbt; on Databricks the dbt task installs its own copy.
+dbt = [
+    "dbt-databricks>=1.13,<2",
 ]
 
 [build-system]

@@ -1,0 +1,19 @@
+# Used both locally (scripts/dbt sets DBT_HOST and DBT_ACCESS_TOKEN from the Databricks CLI)
+# and by the Databricks dbt task, which injects the same two variables.
+elections:
+  target: dev
+  outputs:
+    dev: &databricks
+      type: databricks
+      method: http
+      host: "{{ env_var('DBT_HOST') }}"
+      token: "{{ env_var('DBT_ACCESS_TOKEN') }}"
+      http_path: /sql/1.0/warehouses/6cb063a7514e7a8f  # Serverless Starter Warehouse
+      catalog: dev
+      # Default schema only; every model sets its own through generate_schema_name.
+      schema: "{{ var('silver_schema', 'dev_leo_rb1999_elections_silver') }}"
+      threads: 4
+    prod:
+      <<: *databricks
+      catalog: prod
+      schema: "{{ var('silver_schema', 'elections_silver') }}"
