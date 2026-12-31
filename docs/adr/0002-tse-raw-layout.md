@@ -26,16 +26,24 @@ Findings while building the extractor:
   CKAN stays useful for discovering datasets by hand, not as a runtime dependency.
 - **Change detection uses the SHA-256 of the downloaded zip.** Same hash as the latest complete
   version: nothing is written.
-- **Raw layout is immutable and versioned:**
+- **Raw layout is versioned; the zip of each version is immutable:**
 
   ```
   /Volumes/{catalog}/{schema}/raw/tse/{dataset}/year={year}/version={UTC timestamp}-{sha8}/
-      <every file of the zip, flattened>
-      _manifest.json   (written last; a version without it is incomplete and ignored)
+      {dataset}_{year}.zip   (kept in every version; the hash in the folder name is its hash)
+      <every file of the zip, flattened>   (latest version only)
+      _manifest.json   (written last; a version without it is incomplete and removed)
   ```
 
-- **Raw keeps every file of the zip** (CSVs, `_BR`, `_BRASIL`, `leiame.pdf`). Choosing which
-  files to read is Bronze's job, so the decision can change without downloading again.
+- **The extracted latest version keeps every file of the zip** (CSVs, `_BR`, `_BRASIL`,
+  `leiame.pdf`). Choosing which files to read is Bronze's job, so the decision can change
+  without downloading again.
+- **Retention (amended 2026-12-30):** the three newest complete versions are kept
+  (`--keep-versions`). Only the latest is extracted; older ones are archived down to zip +
+  manifest and can be extracted again with `extract_zip`. Extracted 2022 CSVs take ~13.4 GiB
+  (half of it `_BRASIL`) against ~1.1 GB of zips, so three extracted versions would take ~40 GiB
+  and this layout at most ~17 GiB. Each run also re-extracts files missing from the latest
+  version and deletes incomplete versions left by failed runs.
 - **Source of truth for Bronze:** per-UF + `_BR` files; `_BRASIL` serves as a row-count check.
   All eight 2022 datasets ship all three kinds; per-UF files are preferred because they are
   smaller, parallelize better and make a missing UF visible. Check 2018 when it is ingested.
@@ -47,3 +55,8 @@ Findings while building the extractor:
 - Bronze must read **either** the per-UF + `_BR` files **or** `_BRASIL`, never both, and should
   check that both choices give the same row count.
 - Silver reads only the latest version of each dataset/year; older versions stay for audit.
+- Bronze keeps the rows of every version it has ingested, archived ones included, but a full
+  refresh of Bronze only sees the extracted latest version. Reprocessing an older version means
+  extracting its zip first.
+- The row-count check can only cover extracted versions, since archived ones have no
+  `_BRASIL` file.
